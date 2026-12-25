@@ -5,14 +5,46 @@
 #include <QColor>
 #include <QIcon>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStandardPaths>
+#include <cstdio>
+
+// Mirror qWarning/qCritical to a file so cursor and VNC diagnostics are
+// available even when the app is launched from a desktop shortcut (no tty).
+static QString g_logPath;
+static QMutex g_logMutex;
+static void rdhMessageHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    Q_UNUSED(type);
+    QMutexLocker lk(&g_logMutex);
+    const QString line = QString("[%1] %2:%3 %4\n")
+        .arg(QDateTime::currentDateTime().toString("MM-dd hh:mm:ss.zzz"))
+        .arg(ctx.file ? ctx.file : "").arg(ctx.line).arg(msg);
+    QFile f(g_logPath);
+    if (f.open(QIODevice::Append | QIODevice::Text)) {
+        f.write(line.toUtf8());
+        f.close();
+    }
+    fprintf(stderr, "%s", line.toUtf8().constData());
+}
 
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
+    g_logPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/rdh-debug.log";
+    {
+        QDir().mkpath(QFileInfo(g_logPath).absolutePath());
+        QFile f(g_logPath);
+        if (f.exists() && f.size() > 512 * 1024) f.remove();
+    }
+    qInstallMessageHandler(rdhMessageHandler);
     a.setApplicationName("RemoteDeskHub");
     a.setOrganizationName("RemoteDeskHub");
-    a.setApplicationVersion("1.0.2");
+    a.setApplicationVersion("1.0.3");
     a.setWindowIcon(QIcon(":/appicon.png"));
 
     // Light theme consistent with UOS/DDE; Chinese UI

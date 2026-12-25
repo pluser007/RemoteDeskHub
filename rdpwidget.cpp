@@ -1,4 +1,5 @@
 #include "rdpwidget.h"
+#include "cursorutil.h"
 
 #include <freerdp/freerdp.h>
 #include <freerdp/settings.h>
@@ -30,6 +31,7 @@
 #include <QStyle>
 #include <QFrame>
 #include <QDebug>
+#include <QFile>
 #include <QMessageBox>
 #include <cstring>
 #include <cmath>
@@ -45,64 +47,6 @@ struct RdpClientContext {
 static RdpClientContext *rdpCtx(rdpContext *c)
 {
     return reinterpret_cast<RdpClientContext *>(c);
-}
-
-// Convert an RDP pointer (XOR color + AND transparency masks) into an ARGB32
-// QImage. FreeRDP's _update_read_pointer_color() pads both masks to a 2-byte
-// scanline boundary; AND bits are MSB-first with 1 = transparent. Both masks
-// are BOTTOM-UP (first scanline in the PDU is the bottom row of the cursor),
-// so row y of the QImage comes from scanline (height - 1 - y). xPos/yPos are
-// hotspot coordinates measured from the top-left and are used unchanged.
-static QImage rdpPointerToImage(UINT32 width, UINT32 height, UINT32 xorBpp,
-                                const BYTE *xorData, UINT32 xorLen,
-                                const BYTE *andData, UINT32 andLen)
-{
-    if (width == 0 || height == 0 || width > 96 || height > 96) return QImage();
-    const int w = (int)width, h = (int)height;
-    const int andBits = (7 + w) / 8;
-    const int andStride = ((1 + andBits) / 2) * 2;
-    if (!andData || (UINT32)andStride * h > andLen) return QImage();
-    const int bpp = (int)xorBpp;
-    int xorStride = 0;
-    if (bpp == 32 || bpp == 24 || bpp == 16 || bpp == 8 || bpp == 1) {
-        int xorBits = (7 + bpp * w) / 8;
-        xorStride = ((1 + xorBits) / 2) * 2;
-    } else {
-        return QImage();
-    }
-    if (!xorData || (UINT32)xorStride * h > xorLen) return QImage();
-
-    QImage img(w, h, QImage::Format_ARGB32);
-    img.fill(Qt::transparent);
-    for (int y = 0; y < h; ++y) {
-        const int srcY = h - 1 - y; // RDP pointer masks are bottom-up
-        const BYTE *aRow = andData + srcY * andStride;
-        const BYTE *xRow = xorData + srcY * xorStride;
-        QRgb *dst = reinterpret_cast<QRgb *>(img.scanLine(y));
-        for (int x = 0; x < w; ++x) {
-            if ((aRow[x >> 3] >> (7 - (x & 7))) & 1) { dst[x] = 0; continue; }
-            int r = 0, g = 0, b = 0, a = 255;
-            if (bpp == 32) {
-                b = xRow[x * 4]; g = xRow[x * 4 + 1]; r = xRow[x * 4 + 2];
-                int xa = xRow[x * 4 + 3];
-                if (xa > 0) a = xa; // some servers carry a real alpha channel
-            } else if (bpp == 24) {
-                b = xRow[x * 3]; g = xRow[x * 3 + 1]; r = xRow[x * 3 + 2];
-            } else if (bpp == 16) {
-                quint16 v = (quint16)(xRow[x * 2] | (xRow[x * 2 + 1] << 8));
-                r = ((v >> 10) & 31) * 255 / 31;
-                g = ((v >> 5) & 31) * 255 / 31;
-                b = (v & 31) * 255 / 31;
-            } else if (bpp == 1) {
-                int bit = (xRow[x >> 3] >> (7 - (x & 7))) & 1;
-                r = g = b = bit ? 255 : 0;
-            } else {
-                b = g = r = xRow[x];
-            }
-            dst[x] = qRgba(r, g, b, a);
-        }
-    }
-    return img;
 }
 
 // Register through FreeRDP's graphics pointer extension point. The core
@@ -128,7 +72,24 @@ static BOOL rdpGdiPointerSet(rdpContext *context, const rdpPointer *pointer)
     QImage img = rdpPointerToImage(pointer->width, pointer->height, pointer->xorBpp,
                                    pointer->xorMaskData, pointer->lengthXorMask,
                                    pointer->andMaskData, pointer->lengthAndMask);
+    qWarning().noquote() << QString("[RDPPTR] %1x%2 bpp=%3 hot=(%4,%5) andLen=%6 xorLen=%7 decoded=%8")
+        .arg(pointer->width).arg(pointer->height).arg(pointer->xorBpp)
+        .arg(pointer->xPos).arg(pointer->yPos)
+        .arg(pointer->lengthAndMask).arg(pointer->lengthXorMask)
+        .arg(img.isNull() ? QString("FAIL") : QString("%1x%2").arg(img.width()).arg(img.height()));
     if (img.isNull()) return TRUE;
+    if (qEnvironmentVariableIsSet("RDH_DUMP_CURSORS")) {
+        static int dumpSeq = 0;
+        const int seq = ++dumpSeq;
+        img.save(QString("/tmp/rdh-ptr-%1.png").arg(seq));
+        auto dumpRaw = [&](const char *tag, const BYTE *data, UINT32 len) {
+            if (!data || !len) return;
+            QFile f(QString("/tmp/rdh-%1-%2.bin").arg(tag).arg(seq));
+            if (f.open(QIODevice::WriteOnly)) { f.write((const char *)data, len); f.close(); }
+        };
+        dumpRaw("and", pointer->andMaskData, pointer->lengthAndMask);
+        dumpRaw("xor", pointer->xorMaskData, pointer->lengthXorMask);
+    }
     emit c->worker->cursorShape(img, (int)pointer->xPos, (int)pointer->yPos);
     return TRUE;
 }
@@ -493,6 +454,23 @@ void RdpCanvas::setRemoteCursor(const QImage &img, int hotX, int hotY)
         m_lastCursorImg = QImage();
         m_lastCursorHotX = m_lastCursorHotY = -1;
         unsetCursor();
+        return;
+    }
+    // Ignore all-transparent pointer bitmaps (some RDP servers send one when
+    // entering text fields); installing them would blank out the pointer.
+    const bool visible = hasVisiblePixels(img);
+    // Thin-skeleton pointers (I-beam, vertical/horizontal resize arrows,
+    // crosshair) render unreliably from tiny custom pixmaps on X11 (blank /
+    // unchanged arrow). Map them to Qt's native shapes so every state is crisp.
+    Qt::CursorShape nativeShape = Qt::ArrowCursor;
+    const bool isNative = visible && nativeCursorShape(img, nativeShape);
+    qWarning() << "[RDPPTR] visible=" << visible << "native=" << isNative
+               << "shape=" << (int)nativeShape << "size=" << img.size();
+    if (!visible) return;
+    if (isNative) {
+        m_lastCursorImg = QImage();
+        m_lastCursorHotX = m_lastCursorHotY = -1;
+        setCursor(nativeShape);
         return;
     }
     hotX = qBound(0, hotX, img.width() - 1);

@@ -11,7 +11,7 @@ import io
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(BASE, "assets")
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 REVISION = "1"
 MAINTAINER = "Keyi Wong <keyi-wong@users.noreply.gitee.com>"
 

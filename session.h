@@ -38,6 +38,7 @@ struct Session {
     int vncEncoding = 0;      // 0 auto, 1 tight, 2 ultra, 3 zrle, 4 zlib, 5 hextile, 6 raw
     int vncCompressLevel = -1; // -1 server default, 0..9
     int vncQualityLevel = -1;  // -1 server default, 0..9
+    int vncCursorMode = 1;    // 0 server cursor (local hidden), 1 local cursor (default), 2 both
     QString domain;           // RDP domain
     bool rdpAdaptWindow = false;    // RDP: desktop resolution follows client window
     bool rdpAutoFullScreen = false; // RDP: enter true fullscreen on connect

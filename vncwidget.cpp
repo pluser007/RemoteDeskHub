@@ -1,5 +1,6 @@
 #include "vncwidget.h"
 #include "sshtunnel.h"
+#include "cursorutil.h"
 
 #include <rfb/rfbclient.h>
 #include <rfb/keysym.h>
@@ -23,7 +24,11 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
+#include <cerrno>
+#include <QMutex>
 #include <unistd.h>
 #include <sys/socket.h>
 
@@ -100,19 +105,51 @@ static char *getVncPassword(rfbClient *cl)
     return strdup(pw.toUtf8().constData());
 }
 
-// Encodings priority strings (space separated as parsed by SetFormatAndEncodings),
-// mirroring UltraVNC's encoding / compression / quality options.
+// Encodings priority strings (space separated as parsed by SetFormatAndEncodings).
+// libvncclient 0.9.11/0.9.12's default list includes "ultra", whose Ultra
+// decoder has known failures ("ultra error: rectangle has 0 uncompressed bytes",
+// "Ultra decompressed unexpected amount of data") that make
+// HandleRFBServerMessage() return FALSE and drop the session.
+// Also exclude "zywrle": its decoder mutates client->appData.qualityLevel and
+// has fragile boundary handling on small rectangles; combined with Tight+JPEG
+// (enableJPEG=TRUE) this is a frequent cause of "消息处理失败" during dense
+// text-selection updates on x11vnc. Stick to lossless Tight/ZRLE/Zlib/Hextile.
 static const char *vncEncodingsString(int enc)
 {
     switch (enc) {
-    case 1: return "tight zrle zywrle ultra ultrazip zlibhex zlib hextile copyrect raw";
-    case 2: return "ultra ultrazip tight zrle zlibhex zlib hextile copyrect raw";
-    case 3: return "zrle zywrle tight ultra ultrazip zlibhex zlib hextile copyrect raw";
-    case 4: return "zlib zlibhex tight zrle ultra ultrazip hextile copyrect raw";
+    case 1: return "tight zrle zlibhex zlib hextile copyrect raw";
+    case 2: return "zrle tight zlibhex zlib hextile copyrect raw";
+    case 3: return "tight zrle zlib hextile copyrect raw";
+    case 4: return "zlib zlibhex tight zrle hextile copyrect raw";
     case 5: return "hextile copyrect raw";
     case 6: return "raw";
-    default: return nullptr; // library negotiates best available encoding
+    default: return "tight zrle hextile zlibhex zlib copyrect raw";
     }
+}
+
+// Capture libvncclient's internal error text so a failed message decode can be
+// reported with its real cause instead of a generic "消息处理失败".
+static QMutex g_vncErrMutex;
+static QString g_lastVncErr;
+static void vncClientErrHook(const char *format, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(buf, sizeof(buf), format, ap);
+    va_end(ap);
+    QString msg = QString::fromLocal8Bit(buf).trimmed();
+    if (msg.isEmpty()) return;
+    {
+        QMutexLocker lk(&g_vncErrMutex);
+        g_lastVncErr = msg;
+    }
+    fprintf(stderr, "[libvncclient] %s\n", msg.toLocal8Bit().constData());
+}
+static QString lastVncClientErr()
+{
+    QMutexLocker lk(&g_vncErrMutex);
+    return g_lastVncErr;
 }
 
 // ---------------- VncWorker ----------------
@@ -233,28 +270,44 @@ void VncWorker::run()
         emit tunnelEstablished(localPort);
     }
 
+    // x11vnc/TigerVNC can exit on X11 RECORD/selection errors while the VNC
+    // link is up; systemd then restarts it in ~3s. Automatically reconnect a
+    // limited number of times instead of showing "消息处理失败" and killing the
+    // tab on a transient server-side restart.
+    const int kMaxAutoReconnect = 6;
+    int reconnectAttempt = 0;
+    bool hadConnection = false;
+
+    while (m_running) {
+    {
+        QMutexLocker lk(&g_vncErrMutex);
+        g_lastVncErr.clear();
+    }
+    rfbClientErr = vncClientErrHook;
     rfbClient *cl = rfbGetClient(8, 3, 4);
-    if (!cl) { emit error("无法创建 VNC 客户端"); emit finishedSession(); return; }
+    if (!cl) { emit error("无法创建 VNC 客户端"); break; }
     cl->serverHost = strdup(vncHost.toUtf8().constData());
     cl->serverPort = vncPort;
     cl->GotFrameBufferUpdate = gotFrameBuffer;
     cl->FinishedFrameBufferUpdate = finishedFrameBuffer;
     cl->GotCursorShape = gotCursorShape;
     cl->GetPassword = getVncPassword;
-    // Advertise XCursor/RichCursor/PointerPos so compliant VNC servers
-    // (x11vnc, TigerVNC, UltraVNC, RealVNC, gnome-remote-desktop) send real
-    // cursor shape updates, which gotCursorShape() applies locally with zero
-    // pointer lag (window-edge resize arrows, I-beam, hand, etc.).
-    // Note: GNOME Vino 3.22 has an upstream WONTFIX bug (Bugzilla #727411):
-    // its rfbSetCursor() never sets cl->cursorWasChanged, so it never emits
-    // cursor shape updates AND (when remote cursor is advertised) never paints
-    // a cursor into the framebuffer either. For such servers we keep the local
-    // default arrow instead of hiding it, so the pointer never disappears.
-    cl->appData.useRemoteCursor = TRUE;
+    // Cursor display is user-selectable (vncCursorMode):
+    //   0 = server cursor: do NOT advertise cursor pseudo-encodings so x11vnc
+    //       composites the real X11 cursor into the framebuffer, and hide the
+    //       local Qt cursor -> only one (exact, native) cursor is visible.
+    //   1 = local cursor: advertise XCursor/RichCursor so the server does not
+    //       paint into the framebuffer, and drive the local Qt cursor from
+    //       GotCursorShape -> only the local cursor is visible.
+    //   2 = both: server paints into the framebuffer and the local default
+    //       arrow is also shown (legacy behaviour).
+    cl->appData.useRemoteCursor = (m_session.vncCursorMode == 1) ? TRUE : FALSE;
     cl->appData.encodingsString = vncEncodingsString(m_session.vncEncoding);
     cl->appData.compressLevel = m_session.vncCompressLevel;
     cl->appData.qualityLevel = m_session.vncQualityLevel;
-    cl->appData.enableJPEG = TRUE;
+    // Tight+JPEG produces decoding failures in libvncclient 0.9.11/0.9.12 on
+    // small text-selection rectangles (and blurs text). Use lossless zlib only.
+    cl->appData.enableJPEG = FALSE;
     rfbClientSetClientData(cl, &g_vncWorkerTag, this);
     {
         QMutexLocker lk(&m_clientMutex);
@@ -272,25 +325,83 @@ void VncWorker::run()
             QMutexLocker lk(&m_clientMutex);
             m_client = nullptr;
         }
-        emit error(QString("VNC 连接失败: %1:%2（请检查地址与密码）")
-                       .arg(vncHost).arg(vncPort));
-        emit finishedSession();
-        return;
+        if (!hadConnection || !m_running || ++reconnectAttempt > kMaxAutoReconnect) {
+            emit error(QString("VNC 连接失败: %1:%2（请检查地址与密码）")
+                           .arg(vncHost).arg(vncPort));
+            break;
+        }
+        qWarning() << "[VNC] reconnect" << reconnectAttempt << "/"
+                   << kMaxAutoReconnect << "failed, retrying";
+        emit reconnecting(reconnectAttempt);
+        for (int i = 0; i < 40 && m_running; ++i) msleep(100);
+        continue;
     }
+    hadConnection = true;
+    reconnectAttempt = 0;
     emit connected(cl->width, cl->height);
+    // Discard input queued while disconnected, and release any button that was
+    // held down when the peer vanished so the fresh session cannot stick-drag.
+    {
+        QMutexLocker lk(&m_inputMutex);
+        m_inputQueue.clear();
+    }
+    SendPointerEvent(cl, 0, 0, 0);
     SendFramebufferUpdateRequest(cl, 0, 0, cl->width, cl->height, FALSE);
 
+    int consecutiveDecodeErrors = 0;
+    QString dropDetail;
+    bool peerDropped = false;
     while (m_running) {
         int n = WaitForMessage(cl, 20000);
         if (n < 0) {
             if (!m_running) break;
-            emit error("VNC 连接中断");
+            peerDropped = true;
+            dropDetail = "VNC 连接中断";
             break;
         }
-        if (n > 0 && !HandleRFBServerMessage(cl)) {
-            if (!m_running) break;
-            emit error("VNC 消息处理失败");
-            break;
+        if (n > 0) {
+            // Clear stale libvncclient log text so the error shown below always
+            // belongs to this message, not to an earlier handshake / log line.
+            {
+                QMutexLocker lk(&g_vncErrMutex);
+                g_lastVncErr.clear();
+            }
+            if (!HandleRFBServerMessage(cl)) {
+                if (!m_running) break;
+                // Distinguish a transient decode/read error from a closed peer:
+                // MSG_PEEK detects EOF/reset without consuming any bytes.
+                bool socketAlive = true;
+                if (cl->sock >= 0) {
+                    char probe;
+                    const ssize_t r = recv(cl->sock, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+                    if (r == 0) socketAlive = false;
+                    else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                             errno != EINTR) socketAlive = false;
+                }
+                QString detail = lastVncClientErr();
+                if (detail.size() > 120) detail = detail.left(120);
+                detail.replace('\n', ' ');
+                if (socketAlive && ++consecutiveDecodeErrors <= 3) {
+                    // Stream desync / temporary read failure while the TCP
+                    // connection is still up: request a full non-incremental
+                    // frame to resynchronise instead of dropping the session.
+                    qWarning() << "[VNC] recoverable message error (errno="
+                               << errno << "):" << detail << "- resyncing";
+                    SendFramebufferUpdateRequest(cl, 0, 0, cl->width, cl->height, FALSE);
+                    continue;
+                }
+                qWarning() << "[VNC] HandleRFBServerMessage failed (errno="
+                           << errno << " socketAlive=" << socketAlive << "):" << detail;
+                peerDropped = true;
+                if (!detail.isEmpty())
+                    dropDetail = QString("VNC 消息处理失败（%1）").arg(detail);
+                else if (errno && socketAlive)
+                    dropDetail = QString("VNC 消息处理失败（%1）").arg(strerror(errno));
+                else
+                    dropDetail = QString("VNC 消息处理失败");
+                break;
+            }
+            consecutiveDecodeErrors = 0;
         }
         QList<InputEvt> evts;
         {
@@ -309,6 +420,19 @@ void VncWorker::run()
         m_client = nullptr;
     }
     rfbClientCleanup(cl);
+
+    if (!m_running) break;
+    if (peerDropped && ++reconnectAttempt <= kMaxAutoReconnect) {
+        qWarning() << "[VNC] server dropped connection (" << dropDetail
+                   << "), auto reconnect" << reconnectAttempt << "/"
+                   << kMaxAutoReconnect;
+        emit reconnecting(reconnectAttempt);
+        for (int i = 0; i < 40 && m_running; ++i) msleep(100);
+        continue;
+    }
+    if (peerDropped) emit error(dropDetail);
+    break;
+    }
     emit finishedSession();
 }
 
@@ -370,12 +494,30 @@ void VncCanvas::setCursorDefault()
     unsetCursor();
 }
 
+void VncCanvas::resetButtons()
+{
+    m_buttonMask = 0;
+}
+
 void VncCanvas::setRemoteCursor(const QImage &img, int hotX, int hotY)
 {
     if (img.isNull()) {
         m_lastCursorImg = QImage();
         m_lastCursorHotX = m_lastCursorHotY = -1;
         unsetCursor();
+        return;
+    }
+    // Ignore all-transparent pointer bitmaps; installing them would blank out
+    // the pointer instead of keeping the last visible shape.
+    if (!hasVisiblePixels(img)) return;
+    // Thin-skeleton pointers (I-beam, vertical/horizontal resize arrows,
+    // crosshair) render unreliably from tiny custom pixmaps on X11 (blank /
+    // unchanged arrow). Map them to Qt's native shapes so every state is crisp.
+    Qt::CursorShape nativeShape = Qt::ArrowCursor;
+    if (nativeCursorShape(img, nativeShape)) {
+        m_lastCursorImg = QImage();
+        m_lastCursorHotX = m_lastCursorHotY = -1;
+        setCursor(nativeShape);
         return;
     }
     hotX = qBound(0, hotX, img.width() - 1);
@@ -490,18 +632,35 @@ void VncCanvas::mouseMoveEvent(QMouseEvent *e)
     e->accept();
 }
 
-unsigned int VncCanvas::qtKeyToKeysym(int key, const QString &text)
+unsigned int VncCanvas::qtKeyToKeysym(int key, const QString &text,
+                                      Qt::KeyboardModifiers mods)
 {
-    if (key >= Qt::Key_A && key <= Qt::Key_Z) return key;
-    if (key >= Qt::Key_0 && key <= Qt::Key_9) return key;
-    if (!text.isEmpty()) {
-        ushort ch = text.at(0).unicode();
-        if (ch >= 32 && ch < 127) return ch;
-        return 0x01000000 | ch;
+    // Special/navigation keys MUST be resolved before inspecting text():
+    // Qt supplies text() for Backspace ("\b", U+0008), Delete ("\x7f", U+007F),
+    // Tab ("\t"), Return ("\r"), Escape ("\x1b"), etc. Passing those through
+    // the text branch yields bogus keysyms (0x01000008 / 0x0100007f or ASCII
+    // control codes) that X11/RFB servers cannot map to a keycode, so the
+    // keystroke silently disappears.
+    if (mods & Qt::KeypadModifier) {
+        static const QHash<int, unsigned int> kpMap = {
+            {Qt::Key_0, XK_KP_0}, {Qt::Key_1, XK_KP_1}, {Qt::Key_2, XK_KP_2},
+            {Qt::Key_3, XK_KP_3}, {Qt::Key_4, XK_KP_4}, {Qt::Key_5, XK_KP_5},
+            {Qt::Key_6, XK_KP_6}, {Qt::Key_7, XK_KP_7}, {Qt::Key_8, XK_KP_8},
+            {Qt::Key_9, XK_KP_9}, {Qt::Key_Delete, XK_KP_Decimal},
+            {Qt::Key_Comma, XK_KP_Decimal}, {Qt::Key_Period, XK_KP_Decimal},
+            {Qt::Key_Enter, XK_KP_Enter}, {Qt::Key_Return, XK_KP_Enter},
+            {Qt::Key_Plus, XK_KP_Add}, {Qt::Key_Minus, XK_KP_Subtract},
+            {Qt::Key_Asterisk, XK_KP_Multiply}, {Qt::Key_Slash, XK_KP_Divide},
+            {Qt::Key_Equal, XK_KP_Equal}, {Qt::Key_Space, XK_KP_Space},
+            {Qt::Key_Tab, XK_KP_Tab}
+        };
+        auto kit = kpMap.constFind(key);
+        if (kit != kpMap.constEnd()) return kit.value();
     }
     static const QHash<int, unsigned int> map = {
         {Qt::Key_Return, XK_Return}, {Qt::Key_Enter, XK_KP_Enter},
-        {Qt::Key_Backspace, XK_BackSpace}, {Qt::Key_Tab, XK_Tab},
+        {Qt::Key_Backspace, XK_BackSpace}, {Qt::Key_Backtab, XK_ISO_Left_Tab},
+        {Qt::Key_Tab, XK_Tab},
         {Qt::Key_Escape, XK_Escape}, {Qt::Key_Delete, XK_Delete},
         {Qt::Key_Insert, XK_Insert}, {Qt::Key_Home, XK_Home},
         {Qt::Key_End, XK_End}, {Qt::Key_PageUp, XK_Prior},
@@ -509,13 +668,32 @@ unsigned int VncCanvas::qtKeyToKeysym(int key, const QString &text)
         {Qt::Key_Down, XK_Down}, {Qt::Key_Left, XK_Left},
         {Qt::Key_Right, XK_Right}, {Qt::Key_Shift, XK_Shift_L},
         {Qt::Key_Control, XK_Control_L}, {Qt::Key_Alt, XK_Alt_L},
+        {Qt::Key_AltGr, XK_ISO_Level3_Shift}, {Qt::Key_Meta, XK_Meta_L},
+        {Qt::Key_Super_L, XK_Super_L}, {Qt::Key_Super_R, XK_Super_R},
+        {Qt::Key_Menu, XK_Menu}, {Qt::Key_Multi_key, XK_Multi_key},
+        {Qt::Key_CapsLock, XK_Caps_Lock}, {Qt::Key_NumLock, XK_Num_Lock},
+        {Qt::Key_ScrollLock, XK_Scroll_Lock},
+        {Qt::Key_Pause, XK_Pause}, {Qt::Key_Print, XK_Print},
+        {Qt::Key_SysReq, XK_Sys_Req},
         {Qt::Key_Space, XK_space}, {Qt::Key_F1, XK_F1}, {Qt::Key_F2, XK_F2},
         {Qt::Key_F3, XK_F3}, {Qt::Key_F4, XK_F4}, {Qt::Key_F5, XK_F5},
         {Qt::Key_F6, XK_F6}, {Qt::Key_F7, XK_F7}, {Qt::Key_F8, XK_F8},
         {Qt::Key_F9, XK_F9}, {Qt::Key_F10, XK_F10}, {Qt::Key_F11, XK_F11},
         {Qt::Key_F12, XK_F12}
     };
-    return map.value(key, 0);
+    auto it = map.constFind(key);
+    if (it != map.constEnd()) return it.value();
+
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) return key;
+    if (key >= Qt::Key_0 && key <= Qt::Key_9) return key;
+    if (!text.isEmpty()) {
+        ushort ch = text.at(0).unicode();
+        if (ch >= 32 && ch < 127) return ch;
+        // Only map printable Unicode (>= U+00A0) into the X11 Unicode keysym
+        // block; control characters (e.g. DEL 0x7f) have no valid keysym.
+        if (ch >= 0xa0) return 0x01000000 | ch;
+    }
+    return 0;
 }
 
 void VncCanvas::keyPressEvent(QKeyEvent *e)
@@ -525,7 +703,7 @@ void VncCanvas::keyPressEvent(QKeyEvent *e)
         QWidget::keyPressEvent(e);
         return;
     }
-    unsigned int ks = qtKeyToKeysym(e->key(), e->text());
+    unsigned int ks = qtKeyToKeysym(e->key(), e->text(), e->modifiers());
     if (ks && m_worker) m_worker->sendKey(ks, true);
     e->accept();
 }
@@ -536,7 +714,7 @@ void VncCanvas::keyReleaseEvent(QKeyEvent *e)
         QWidget::keyReleaseEvent(e);
         return;
     }
-    unsigned int ks = qtKeyToKeysym(e->key(), e->text());
+    unsigned int ks = qtKeyToKeysym(e->key(), e->text(), e->modifiers());
     if (ks && m_worker) m_worker->sendKey(ks, false);
     e->accept();
 }
@@ -606,10 +784,15 @@ VncWidget::VncWidget(const Session &s, QWidget *parent)
     m_dwellTimer->setSingleShot(true);
     connect(m_dwellTimer, &QTimer::timeout, this, &VncWidget::showHud);
     connect(m_worker, &VncWorker::tunnelEstablished, this, &VncWidget::onTunnelEstablished);
+    connect(m_worker, &VncWorker::reconnecting, this, &VncWidget::onReconnecting);
     connect(m_worker, &VncWorker::connected, this, &VncWidget::onConnected);
     connect(m_worker, &VncWorker::frameUpdated, this, &VncWidget::onFrameUpdated);
     connect(m_worker, &VncWorker::cursorShape, this, [this](const QImage &img, int hotX, int hotY) {
-        if (m_canvas) m_canvas->setRemoteCursor(img, hotX, hotY);
+        // Only drive the local Qt cursor in "local cursor" mode; in server/both
+        // modes the server paints its own cursor into the framebuffer and a
+        // stray shape PDU must not create a second local pointer.
+        if (m_canvas && m_session.vncCursorMode == 1)
+            m_canvas->setRemoteCursor(img, hotX, hotY);
     });
     connect(m_worker, &VncWorker::error, this, &VncWidget::onError);
     connect(m_worker, &VncWorker::finishedSession, this, &VncWidget::onFinished);
@@ -721,15 +904,28 @@ void VncWidget::onTunnelEstablished(int localPort)
                           .arg(localPort).arg(m_session.host).arg(m_session.port));
 }
 
+void VncWidget::onReconnecting(int attempt)
+{
+    m_errorState = true;
+    if (m_status) m_status->setText(QString("连接中断，正在自动重连（%1/6）…").arg(attempt));
+    emit statusChanged(QString("正在自动重连（%1/6）").arg(attempt));
+}
+
 void VncWidget::onConnected(int w, int h)
 {
     m_errorState = false;
     m_reportedSize = QSize(w, h);
-    // Reset to the local default arrow. Compliant VNC servers will replace it
-    // with the real remote cursor shape via GotCursorShape; servers with broken
-    // cursor pseudo-encodings (e.g. GNOME Vino 3.22, Bugzilla #727411) keep a
-    // visible arrow instead of leaving the user with no pointer at all.
-    if (m_canvas) m_canvas->setCursorDefault();
+    // Apply the user-selected cursor mode:
+    //   0 server cursor: hide local pointer, x11vnc paints the real cursor into
+    //     the framebuffer -> exactly one, exact native shape, no double cursor.
+    //   1 local cursor: show local default arrow until GotCursorShape supplies
+    //     the real remote shape -> only the local Qt cursor is visible.
+    //   2 both: local default arrow plus the server-painted cursor.
+    if (m_canvas) {
+        if (m_session.vncCursorMode == 0) m_canvas->setCursorHidden();
+        else m_canvas->setCursorDefault();
+        m_canvas->resetButtons();
+    }
     updateStatus();
     emit statusChanged("已连接");
 }

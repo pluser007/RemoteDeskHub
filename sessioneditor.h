@@ -59,6 +59,7 @@ private:
     QComboBox *m_vncEncoding = nullptr;
     QComboBox *m_vncCompressLevel = nullptr;
     QComboBox *m_vncQualityLevel = nullptr;
+    QComboBox *m_vncCursorMode = nullptr;
     QWidget *m_rdpOpts = nullptr;
     QWidget *m_sshOpts = nullptr;
     QWidget *m_vncOpts = nullptr;

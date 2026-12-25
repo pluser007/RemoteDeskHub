@@ -31,6 +31,7 @@ public:
 
 signals:
     void tunnelEstablished(int localPort);
+    void reconnecting(int attempt);
     void connected(int width, int height);
     void frameUpdated(int x, int y, int w, int h);
     void cursorShape(const QImage &img, int hotX, int hotY);
@@ -71,6 +72,7 @@ public slots:
     void setCursorHidden();
     void setCursorDefault();
     void setRemoteCursor(const QImage &img, int hotX, int hotY);
+    void resetButtons();
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -81,7 +83,8 @@ protected:
     void keyReleaseEvent(QKeyEvent *) override;
 
 private:
-    static unsigned int qtKeyToKeysym(int key, const QString &text);
+    static unsigned int qtKeyToKeysym(int key, const QString &text,
+                                      Qt::KeyboardModifiers mods = Qt::NoModifier);
     void sendAt(const QPoint &pos, int buttonMask);
     QPointF toRemote(const QPoint &pos) const;
     QRectF imageRect() const;
@@ -115,6 +118,7 @@ protected:
 
 private slots:
     void onTunnelEstablished(int localPort);
+    void onReconnecting(int attempt);
     void onConnected(int w, int h);
     void onFrameUpdated();
     void onError(const QString &msg);

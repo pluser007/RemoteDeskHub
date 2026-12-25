@@ -7,6 +7,7 @@
 #include "rdpwidget.h"
 
 #include <QApplication>
+#include <QScreen>
 #include <QFileDialog>
 #include <QDir>
 #include <QStandardPaths>
@@ -164,7 +165,7 @@ static QIcon makeIcon(const QString &text, const QColor &bg)
 class TitleBar : public QWidget
 {
 public:
-    explicit TitleBar(const QIcon &icon, QWidget *parent = nullptr)
+    explicit TitleBar(QWidget *parent = nullptr)
         : QWidget(parent)
     {
         setObjectName("appTitleBar");
@@ -176,8 +177,17 @@ public:
         hl->setSpacing(2);
 
         auto *iconLabel = new QLabel(this);
-        iconLabel->setPixmap(icon.pixmap(20, 20));
-        iconLabel->setFixedWidth(26);
+        // Scale the 256x256 source directly in one smooth pass at the screen's
+        // device pixel ratio; QIcon::pixmap(20,20) can go through an
+        // intermediate size and look soft/blurry.
+        const qreal dpr = (qApp->primaryScreen() ? qApp->primaryScreen()->devicePixelRatio() : 1.0);
+        const int logical = 24;
+        const int px = qMax(1, qRound(logical * dpr));
+        QPixmap pm(":/appicon.png");
+        pm = pm.scaled(QSize(px, px), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        pm.setDevicePixelRatio(dpr);
+        iconLabel->setPixmap(pm);
+        iconLabel->setFixedWidth(30);
         iconLabel->setAlignment(Qt::AlignCenter);
         iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         hl->addWidget(iconLabel);
@@ -283,7 +293,7 @@ MainWindow::MainWindow(QWidget *parent)
     setMinimumSize(900, 600);
 
     // Frameless title row hosting icon + menu bar + centered program name + window buttons
-    m_titleBar = new TitleBar(QIcon(":/appicon.png"), this);
+    m_titleBar = new TitleBar(this);
     setMenuWidget(m_titleBar);
     QMenuBar *mb = m_titleBar->menuBar();
 
@@ -368,7 +378,7 @@ MainWindow::MainWindow(QWidget *parent)
             "  · UOS 桌面 20 / 银河麒麟 V10 SP1 —— 龙芯 3A6000 (LoongArch64)\n"
             "  · 银河麒麟 V10 SP1 —— 海光 C86 / x86_64 (AMD64)\n"
             "  · 银河麒麟 V10 SP1 —— 飞腾 / 鲲鹏 / 瑞芯微 等 (ARM64)\n\n"
-            "版本 1.0.2");
+            + QString("版本 %1").arg(QApplication::applicationVersion()));
     });
 
     connect(btnAdd, &QPushButton::clicked, this, &MainWindow::onAddSession);
@@ -399,7 +409,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     reloadSessions();
 
-    // seed a local demo session if DB is empty
+    // seed demo session for this machine if DB empty
     if (m_sessions.isEmpty()) {
         Session s;
         s.name = "本机 SSH";

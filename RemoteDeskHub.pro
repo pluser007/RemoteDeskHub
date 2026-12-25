@@ -3,7 +3,7 @@ QT       += core gui widgets network sql
 CONFIG   += c++11
 TARGET    = RemoteDeskHub
 TEMPLATE  = app
-VERSION   = 1.0.2
+VERSION   = 1.0.3
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
@@ -22,6 +22,7 @@ SOURCES += \
     rdpwidget.cpp
 
 HEADERS += \
+    cursorutil.h \
     session.h \
     dataio.h \
     dataexportdialog.h \

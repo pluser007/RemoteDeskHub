@@ -226,6 +226,7 @@ QJsonObject toBackupObject(const Session &s)
     o["vncEncoding"] = s.vncEncoding;
     o["vncCompressLevel"] = s.vncCompressLevel;
     o["vncQualityLevel"] = s.vncQualityLevel;
+    o["vncCursorMode"] = s.vncCursorMode;
     o["domain"] = s.domain;
     o["rdpAdaptWindow"] = s.rdpAdaptWindow;
     o["rdpAutoFullScreen"] = s.rdpAutoFullScreen;
@@ -259,6 +260,7 @@ bool fromBackupObject(const QJsonObject &o, Session *out)
     s.vncEncoding = jsonInt(o, "vncEncoding", 0);
     s.vncCompressLevel = o.contains("vncCompressLevel") ? jsonInt(o, "vncCompressLevel", -1) : -1;
     s.vncQualityLevel = o.contains("vncQualityLevel") ? jsonInt(o, "vncQualityLevel", -1) : -1;
+    s.vncCursorMode = qBound(0, jsonInt(o, "vncCursorMode", 1), 2);
     s.domain = jsonStr(o, "domain");
     s.rdpAdaptWindow = jsonBool(o, "rdpAdaptWindow");
     s.rdpAutoFullScreen = jsonBool(o, "rdpAutoFullScreen");

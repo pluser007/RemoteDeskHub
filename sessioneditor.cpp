@@ -204,9 +204,17 @@ SessionEditor::SessionEditor(const Session &session, QWidget *parent, bool quick
     int qi = m_vncQualityLevel->findData(qBound(-1, session.vncQualityLevel, 9));
     m_vncQualityLevel->setCurrentIndex(qi >= 0 ? qi : 0);
 
+    m_vncCursorMode = new QComboBox();
+    m_vncCursorMode->addItem("本地光标（默认，隐藏服务器绘制）", 1);
+    m_vncCursorMode->addItem("服务器光标（隐藏本地）", 0);
+    m_vncCursorMode->addItem("同时显示两者", 2);
+    int cmi = m_vncCursorMode->findData(qBound(0, session.vncCursorMode, 2));
+    m_vncCursorMode->setCurrentIndex(cmi >= 0 ? cmi : 0);
+
     vncForm->addRow("编码方式", m_vncEncoding);
     vncForm->addRow("压缩等级", m_vncCompressLevel);
     vncForm->addRow("图像质量", m_vncQualityLevel);
+    vncForm->addRow("鼠标指针", m_vncCursorMode);
     m_protoStack->addWidget(m_vncOpts);
 
     // RDP options
@@ -398,5 +406,6 @@ Session SessionEditor::session() const
     s.vncEncoding = m_vncEncoding->currentData().toInt();
     s.vncCompressLevel = m_vncCompressLevel->currentData().toInt();
     s.vncQualityLevel = m_vncQualityLevel->currentData().toInt();
+    s.vncCursorMode = m_vncCursorMode->currentData().toInt();
     return s;
 }

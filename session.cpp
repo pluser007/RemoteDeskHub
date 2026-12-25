@@ -184,6 +184,7 @@ void SessionStore::init()
            "vnc_encoding INTEGER DEFAULT 0,"
            "vnc_compress_level INTEGER DEFAULT -1,"
            "vnc_quality_level INTEGER DEFAULT -1,"
+           "vnc_cursor_mode INTEGER DEFAULT 1,"
            "domain TEXT,"
            "rdp_adapt_window INTEGER DEFAULT 0,"
            "rdp_auto_fullscreen INTEGER DEFAULT 0,"
@@ -217,9 +218,20 @@ void SessionStore::init()
         {"vnc_encoding", "ALTER TABLE sessions ADD COLUMN vnc_encoding INTEGER DEFAULT 0;"},
         {"vnc_compress_level", "ALTER TABLE sessions ADD COLUMN vnc_compress_level INTEGER DEFAULT -1;"},
         {"vnc_quality_level", "ALTER TABLE sessions ADD COLUMN vnc_quality_level INTEGER DEFAULT -1;"},
+        {"vnc_cursor_mode", "ALTER TABLE sessions ADD COLUMN vnc_cursor_mode INTEGER DEFAULT 1;"},
     };
     for (const Migration &m : migrations) {
         if (!existing.contains(m.name)) q.exec(m.sql);
+    }
+    // v1.0.3: switch the default VNC cursor mode to "local cursor".
+    // One-time migration of legacy sessions that were created with the old
+    // default (0 = server cursor) so they pick up the new default immediately,
+    // without overriding any choice made after upgrading.
+    int schemaVer = 0;
+    if (q.exec("PRAGMA user_version;") && q.next()) schemaVer = q.value(0).toInt();
+    if (schemaVer < 3) {
+        q.exec("UPDATE sessions SET vnc_cursor_mode = 1 WHERE vnc_cursor_mode = 0;");
+        q.exec("PRAGMA user_version = 3;");
     }
     QStringList historyCols;
     if (q.exec("PRAGMA table_info(history);")) {
@@ -269,6 +281,8 @@ QList<Session> SessionStore::all() const
         s.vncEncoding = q.value("vnc_encoding").toInt();
         s.vncCompressLevel = q.value("vnc_compress_level").isNull() ? -1 : q.value("vnc_compress_level").toInt();
         s.vncQualityLevel = q.value("vnc_quality_level").isNull() ? -1 : q.value("vnc_quality_level").toInt();
+        s.vncCursorMode = q.value("vnc_cursor_mode").isNull()
+                          ? 1 : qBound(0, q.value("vnc_cursor_mode").toInt(), 2);
         s.domain = q.value("domain").toString();
         s.rdpAdaptWindow = q.value("rdp_adapt_window").toBool();
         s.rdpAutoFullScreen = q.value("rdp_auto_fullscreen").toBool();
@@ -294,9 +308,9 @@ bool SessionStore::add(Session &s)
     QSqlQuery q(db());
     q.prepare("INSERT INTO sessions (name,protocol,host,port,username,password,\"group\",tags,notes,"
               "width,height,color_depth,full_screen,ssh_tunnel,ssh_tunnel_port,"
-              "vnc_password,vnc_encoding,vnc_compress_level,vnc_quality_level,domain,"
+              "vnc_password,vnc_encoding,vnc_compress_level,vnc_quality_level,vnc_cursor_mode,domain,"
               "rdp_adapt_window,rdp_auto_fullscreen,rdp_desktop_scale,key_file,"
-              "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+              "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     q.addBindValue(s.name);
     q.addBindValue(protocolName(s.protocol));
     q.addBindValue(s.host);
@@ -316,6 +330,7 @@ bool SessionStore::add(Session &s)
     q.addBindValue(s.vncEncoding);
     q.addBindValue(s.vncCompressLevel);
     q.addBindValue(s.vncQualityLevel);
+    q.addBindValue(s.vncCursorMode);
     q.addBindValue(s.domain);
     q.addBindValue(s.rdpAdaptWindow ? 1 : 0);
     q.addBindValue(s.rdpAutoFullScreen ? 1 : 0);
@@ -338,7 +353,7 @@ bool SessionStore::update(const Session &s)
     q.prepare("UPDATE sessions SET name=?,protocol=?,host=?,port=?,username=?,password=?,"
               "\"group\"=?,tags=?,notes=?,width=?,height=?,color_depth=?,full_screen=?,"
               "ssh_tunnel=?,ssh_tunnel_port=?,vnc_password=?,vnc_encoding=?,"
-              "vnc_compress_level=?,vnc_quality_level=?,domain=?,rdp_adapt_window=?,"
+              "vnc_compress_level=?,vnc_quality_level=?,vnc_cursor_mode=?,domain=?,rdp_adapt_window=?,"
               "rdp_auto_fullscreen=?,rdp_desktop_scale=?,key_file=?,updated_at=? WHERE id=?");
     q.addBindValue(s.name);
     q.addBindValue(protocolName(s.protocol));
@@ -359,6 +374,7 @@ bool SessionStore::update(const Session &s)
     q.addBindValue(s.vncEncoding);
     q.addBindValue(s.vncCompressLevel);
     q.addBindValue(s.vncQualityLevel);
+    q.addBindValue(s.vncCursorMode);
     q.addBindValue(s.domain);
     q.addBindValue(s.rdpAdaptWindow ? 1 : 0);
     q.addBindValue(s.rdpAutoFullScreen ? 1 : 0);
