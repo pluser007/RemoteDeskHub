@@ -1,0 +1,52 @@
+# qmake / make build artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+Makefile
+Makefile.*
+.qmake.stash
+RemoteDeskHub
+*.pro.user
+*.pro.user.*
+
+# Qt Creator / IDE
+.idea/
+.vscode/
+*.swp
+*~
+
+# Debian packaging intermediates
+packaging/build-*/
+packaging/staging-*/
+packaging/ctrl-*/
+packaging/data-*/
+packaging/debs*/
+packaging/sysroot-*/
+packaging/cross-tools/
+packaging/tools*/
+packaging/out/
+packaging/*.gz
+packaging/arm64-*-Packages*
+packaging/pw.txt
+packaging/ssh_run.py
+*.deb
+
+# Runtime / local data
+*.db
+*.db-wal
+*.db-shm
+auto-backups/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
