@@ -5,7 +5,7 @@ An integrated remote maintenance client for China's domestic ("Xinchuang") platf
 > **Motivation**: The built-in remote desktop client on Loongson laptops freezes during RDP sessions, so this tool was written from scratch for daily use.
 > **Acknowledgement**: This software was developed with the assistance of AI.
 
-[简体中文版（Gitee）](https://gitee.com/keyi-wong/remote-desk-hub)
+[Chinese documentation (Gitee mirror)](https://gitee.com/keyi-wong/remote-desk-hub)
 
 ---
 
@@ -56,7 +56,7 @@ sudo apt install -f
 
 Installation creates `/usr/bin/RemoteDeskHub`, a desktop entry and icon. Session data lives at `~/.local/share/RemoteDeskHub/RemoteDeskHub/sessions.db`; on first launch it automatically migrates sessions and snapshots from the legacy `~/.local/share/RemoteHub/RemoteHub/`, keeping the credential encryption key unchanged. v1.0.3 performs a one-time migration of the old "Server Cursor" default to "Local Cursor" (only once; later manual choices are not overridden).
 
-Releases also include `X11光标修复包.zip` (server-side cursor crash fix for Kylin's x11vnc 0.9.16), `cleanup.sh`, `user-guide.md` and `install-guide.md` — see "Helper Scripts" below and the bundled guides.
+Releases also include `X11-cursor-fix-pack.zip` (server-side cursor crash fix for Kylin's x11vnc 0.9.16), `cleanup.sh`, `user-guide.md` and `install-guide.md` — see "Helper Scripts" below and the bundled guides.
 
 ### Option 2: Build from source (natively on the target machine)
 
