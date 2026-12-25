@@ -3,7 +3,6 @@
 An integrated remote maintenance client for China's domestic ("Xinchuang") platforms, including **LoongArch64 / UOS Desktop 20**, **Hygon C86 / Kylin V10 SP1**, and **ARM64 / Kylin V10 SP1**. Inspired by 1Remote's workflow, it manages **SSH / VNC / RDP** sessions in a single application, with session grouping, 1Remote data import/export, full backup & restore, and encrypted credential storage.
 
 > **Motivation**: The built-in remote desktop client on Loongson laptops freezes during RDP sessions, so this tool was written from scratch for daily use.
-> **Acknowledgement**: This software was developed with the assistance of AI.
 
 [Chinese documentation (Gitee mirror)](https://gitee.com/keyi-wong/remote-desk-hub)
 
