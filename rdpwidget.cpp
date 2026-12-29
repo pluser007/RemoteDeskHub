@@ -307,8 +307,12 @@ void RdpWorker::run()
     freerdp_settings_set_uint32(s, FreeRDP_DesktopWidth, (UINT32)m_desktopSize.width());
     freerdp_settings_set_uint32(s, FreeRDP_DesktopHeight, (UINT32)m_desktopSize.height());
     freerdp_settings_set_uint32(s, FreeRDP_ColorDepth, (UINT32)m_session.colorDepth);
-    // Windows desktop DPI scaling (100/125/150/200/250/300%), device scale stays 100%
-    int scale = qBound(100, m_session.rdpDesktopScale > 0 ? m_session.rdpDesktopScale : 100, 300);
+    // desktopScaleFactor (MS-RDPBCGR TS_UD_CS_CORE) is the absolute DPI scale
+    // the client requests the server session to use: the server follows the
+    // client's choice (e.g. 150 -> a 150% remote session). deviceScaleFactor
+    // must be one of 100/140/180, otherwise the server silently ignores BOTH
+    // fields; 100 keeps the request as a pure absolute desktop scale.
+    int scale = qBound(100, m_session.rdpDesktopScale > 0 ? m_session.rdpDesktopScale : 100, 500);
     freerdp_settings_set_uint32(s, FreeRDP_DesktopScaleFactor, (UINT32)scale);
     freerdp_settings_set_uint32(s, FreeRDP_DeviceScaleFactor, 100);
     freerdp_settings_set_bool(s, FreeRDP_IgnoreCertificate, TRUE);
@@ -870,6 +874,12 @@ QSize RdpWidget::configuredDesktopSize() const
 
 void RdpWidget::startConnection()
 {
+    // Bump generation FIRST so any queued error/finishedSession from a previous
+    // worker (already posted before disconnect()) cannot pop up a stale
+    // "连接中断" dialog over a freshly reconnected session.
+    const quint64 gen = ++m_generation;
+    auto alive = [this, gen]() { return gen == m_generation; };
+
     if (m_worker) {
         m_worker->stop();
         m_worker->wait(3000);
@@ -885,20 +895,33 @@ void RdpWidget::startConnection()
     QSize desktop = configuredDesktopSize();
     m_lastFrameSize = QSize();
     m_errorState = false;
+    m_disconnectDialogShown = false;
+    if (m_status) m_status->setText(QString("正在连接 RDP %1:%2 ...")
+                                        .arg(m_session.host).arg(m_session.port));
     qDebug() << "[RDP] startConnection desktop=" << desktop << "host=" << m_session.host;
     m_worker = new RdpWorker(m_session, desktop, this);
     m_canvas = new RdpCanvas(m_worker, m_scroll);
     m_canvas->setViewMode(m_mode);
     syncCanvasGeometry();
 
-    connect(m_worker, &RdpWorker::connected, this, &RdpWidget::onConnected);
-    connect(m_worker, &RdpWorker::fullFrame, this, &RdpWidget::onFullFrame);
-    connect(m_worker, &RdpWorker::framePatch, this, &RdpWidget::onFramePatch);
+    connect(m_worker, &RdpWorker::connected, this, [this, alive](int w, int h) {
+        if (alive()) onConnected(w, h);
+    });
+    connect(m_worker, &RdpWorker::fullFrame, this, [this, alive](const QImage &f) {
+        if (alive()) onFullFrame(f);
+    });
+    connect(m_worker, &RdpWorker::framePatch, this, [this, alive](const QImage &p, const QRect &r) {
+        if (alive()) onFramePatch(p, r);
+    });
     connect(m_worker, &RdpWorker::cursorShape, m_canvas, &RdpCanvas::setRemoteCursor);
     connect(m_worker, &RdpWorker::cursorHidden, m_canvas, &RdpCanvas::setCursorHidden);
     connect(m_worker, &RdpWorker::cursorDefault, m_canvas, &RdpCanvas::setCursorDefault);
-    connect(m_worker, &RdpWorker::error, this, &RdpWidget::onError);
-    connect(m_worker, &RdpWorker::finishedSession, this, &RdpWidget::onFinished);
+    connect(m_worker, &RdpWorker::error, this, [this, alive](const QString &m) {
+        if (alive()) onError(m);
+    });
+    connect(m_worker, &RdpWorker::finishedSession, this, [this, alive]() {
+        if (alive()) onFinished();
+    });
     m_scroll->setWidget(m_canvas);
     m_worker->start();
 }
@@ -910,7 +933,7 @@ void RdpWidget::updateStatus()
                   ? QString("(%1x%2)").arg(m_lastFrameSize.width()).arg(m_lastFrameSize.height())
                   : QString("(%1x%2)").arg(configuredDesktopSize().width())
                                       .arg(configuredDesktopSize().height());
-    QString scale = m_session.rdpDesktopScale > 0
+    QString scale = (m_session.rdpDesktopScale > 100)
                     ? QString("缩放%1%").arg(m_session.rdpDesktopScale) : QString();
     m_status->setText(QString("RDP %1:%2 %3  %4  %5").arg(m_session.host).arg(m_session.port)
                       .arg(res, mode, scale));
@@ -951,25 +974,57 @@ void RdpWidget::onFramePatch(const QImage &patch, const QRect &rect)
     if (m_canvas) m_canvas->applyPatch(patch, rect);
 }
 
+void RdpWidget::restoreLocalCursor()
+{
+    // FreeRDP can leave Qt::BlankCursor or a stale remote cursor shape on the
+    // canvas when the peer drops; restore the local arrow across the tab so the
+    // pointer stays visible over the desktop, tab bar and info bar.
+    if (m_canvas) m_canvas->setCursorDefault();
+    for (QWidget *w : {static_cast<QWidget *>(this),
+                       static_cast<QWidget *>(m_bar),
+                       static_cast<QWidget *>(m_scroll),
+                       window()}) {
+        if (w) w->unsetCursor();
+    }
+    while (QApplication::overrideCursor())
+        QApplication::restoreOverrideCursor();
+}
+
+void RdpWidget::showDisconnectDialog(const QString &title, const QString &msg)
+{
+    restoreLocalCursor();
+    if (m_disconnectDialogShown) return;
+    m_disconnectDialogShown = true;
+    QMessageBox mb(this);
+    mb.setIcon(QMessageBox::Warning);
+    mb.setWindowTitle(title);
+    mb.setText(msg);
+    QPushButton *bReconnect = mb.addButton("重连(&R)", QMessageBox::AcceptRole);
+    QPushButton *bClose = mb.addButton("关闭(&C)", QMessageBox::RejectRole);
+    mb.setDefaultButton(bReconnect);
+    mb.exec();
+    m_disconnectDialogShown = false;
+    if (mb.clickedButton() == bReconnect) {
+        if (m_status) m_status->setText("正在重新连接 RDP ...");
+        emit statusChanged("正在重新连接");
+        startConnection();
+    } else {
+        emit requestClose();
+    }
+}
+
 void RdpWidget::onError(const QString &msg)
 {
     m_errorState = true;
     m_status->setText("错误: " + msg);
     emit statusChanged(msg);
-    if (!m_errorDialogShown) {
-        m_errorDialogShown = true;
-        QMessageBox mb(this);
-        mb.setIcon(QMessageBox::Warning);
-        mb.setWindowTitle("连接失败");
-        mb.setText(msg);
-        QPushButton *bOk = mb.addButton("确定(&O)", QMessageBox::AcceptRole);
-        mb.setDefaultButton(bOk);
-        mb.exec();
-    }
+    showDisconnectDialog("远程桌面连接中断",
+        QString("%1\n\n请选择「重连」重新连接，或「关闭」关闭此标签。").arg(msg));
 }
 
 void RdpWidget::onFinished()
 {
+    restoreLocalCursor();
     m_status->setText(m_status->text() + "  [会话已结束]");
     emit statusChanged("已断开");
 }

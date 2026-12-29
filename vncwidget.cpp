@@ -270,14 +270,8 @@ void VncWorker::run()
         emit tunnelEstablished(localPort);
     }
 
-    // x11vnc/TigerVNC can exit on X11 RECORD/selection errors while the VNC
-    // link is up; systemd then restarts it in ~3s. Automatically reconnect a
-    // limited number of times instead of showing "消息处理失败" and killing the
-    // tab on a transient server-side restart.
-    const int kMaxAutoReconnect = 6;
-    int reconnectAttempt = 0;
-    bool hadConnection = false;
-
+    // On a dropped peer we stop the worker and let VncWidget show a
+    // "重连 / 关闭" prompt; reconnecting is an explicit user action now.
     while (m_running) {
     {
         QMutexLocker lk(&g_vncErrMutex);
@@ -325,19 +319,10 @@ void VncWorker::run()
             QMutexLocker lk(&m_clientMutex);
             m_client = nullptr;
         }
-        if (!hadConnection || !m_running || ++reconnectAttempt > kMaxAutoReconnect) {
-            emit error(QString("VNC 连接失败: %1:%2（请检查地址与密码）")
-                           .arg(vncHost).arg(vncPort));
-            break;
-        }
-        qWarning() << "[VNC] reconnect" << reconnectAttempt << "/"
-                   << kMaxAutoReconnect << "failed, retrying";
-        emit reconnecting(reconnectAttempt);
-        for (int i = 0; i < 40 && m_running; ++i) msleep(100);
-        continue;
+        emit error(QString("VNC 连接失败: %1:%2（请检查地址与密码）")
+                       .arg(vncHost).arg(vncPort));
+        break;
     }
-    hadConnection = true;
-    reconnectAttempt = 0;
     emit connected(cl->width, cl->height);
     // Discard input queued while disconnected, and release any button that was
     // held down when the peer vanished so the fresh session cannot stick-drag.
@@ -421,16 +406,7 @@ void VncWorker::run()
     }
     rfbClientCleanup(cl);
 
-    if (!m_running) break;
-    if (peerDropped && ++reconnectAttempt <= kMaxAutoReconnect) {
-        qWarning() << "[VNC] server dropped connection (" << dropDetail
-                   << "), auto reconnect" << reconnectAttempt << "/"
-                   << kMaxAutoReconnect;
-        emit reconnecting(reconnectAttempt);
-        for (int i = 0; i < 40 && m_running; ++i) msleep(100);
-        continue;
-    }
-    if (peerDropped) emit error(dropDetail);
+    if (peerDropped && m_running) emit connectionDropped(dropDetail);
     break;
     }
     emit finishedSession();
@@ -760,12 +736,6 @@ VncWidget::VncWidget(const Session &s, QWidget *parent)
     m_scroll->setStyleSheet("background: #0b0d12; border: none; margin: 0px; padding: 0px;");
     root->addWidget(m_scroll, 1);
 
-    // No QObject parent for the worker: deleting a QThread while its thread is
-    // still running causes use-after-free in run(). We delete it only after wait().
-    m_worker = new VncWorker(s, nullptr);
-    m_canvas = new VncCanvas(m_worker, m_scroll);
-    m_canvas->setViewMode(m_mode);
-    m_scroll->setWidget(m_canvas);
     buildHud();
     syncCanvasGeometry();
     updateModeButtons();
@@ -783,20 +753,7 @@ VncWidget::VncWidget(const Session &s, QWidget *parent)
     m_dwellTimer = new QTimer(this);
     m_dwellTimer->setSingleShot(true);
     connect(m_dwellTimer, &QTimer::timeout, this, &VncWidget::showHud);
-    connect(m_worker, &VncWorker::tunnelEstablished, this, &VncWidget::onTunnelEstablished);
-    connect(m_worker, &VncWorker::reconnecting, this, &VncWidget::onReconnecting);
-    connect(m_worker, &VncWorker::connected, this, &VncWidget::onConnected);
-    connect(m_worker, &VncWorker::frameUpdated, this, &VncWidget::onFrameUpdated);
-    connect(m_worker, &VncWorker::cursorShape, this, [this](const QImage &img, int hotX, int hotY) {
-        // Only drive the local Qt cursor in "local cursor" mode; in server/both
-        // modes the server paints its own cursor into the framebuffer and a
-        // stray shape PDU must not create a second local pointer.
-        if (m_canvas && m_session.vncCursorMode == 1)
-            m_canvas->setRemoteCursor(img, hotX, hotY);
-    });
-    connect(m_worker, &VncWorker::error, this, &VncWidget::onError);
-    connect(m_worker, &VncWorker::finishedSession, this, &VncWidget::onFinished);
-    m_worker->start();
+    startConnection();
 }
 
 VncWidget::~VncWidget()
@@ -812,6 +769,86 @@ VncWidget::~VncWidget()
     }
     delete m_hud;
     m_hud = nullptr;
+}
+
+void VncWidget::startConnection()
+{
+    // Bump generation FIRST so any queued signals from the previous worker
+    // (error / connectionDropped / finishedSession already posted to the GUI
+    // thread before disconnect()) are ignored once this new session starts.
+    // disconnect() alone cannot remove already-queued QMetaCallEvents, which
+    // otherwise pop up a stale "连接失败" dialog over an already-connected
+    // fresh session after the user clicks 重连.
+    const quint64 gen = ++m_generation;
+    auto alive = [this, gen]() { return gen == m_generation; };
+
+    // Rebuild worker + canvas so "重连" gets a clean RFB session (including a
+    // fresh SSH tunnel when configured). Old worker is stopped and waited on
+    // before deletion to avoid use-after-free in its thread.
+    if (m_worker) {
+        disconnect(m_worker, nullptr, this, nullptr);
+        m_worker->stop();
+        if (m_worker->wait(5000))
+            delete m_worker;
+        else {
+            qWarning() << "VncWorker did not exit within 5s, leaving it alive";
+            m_worker->deleteLater();
+        }
+        m_worker = nullptr;
+    }
+    if (m_canvas) {
+        m_scroll->takeWidget();
+        delete m_canvas;
+        m_canvas = nullptr;
+    }
+
+    m_errorState = false;
+    m_disconnectDialogShown = false;
+    m_tunnelPort = 0;
+    m_frameSize = QSize();
+    m_reportedSize = QSize();
+    if (m_status) m_status->setText(QString("正在连接 VNC %1:%2 ...")
+                                        .arg(m_session.host).arg(m_session.port));
+
+    // No QObject parent for the worker: deleting a QThread while its thread is
+    // still running causes use-after-free in run(). We delete it only after wait().
+    m_worker = new VncWorker(m_session, nullptr);
+    m_canvas = new VncCanvas(m_worker, m_scroll);
+    m_canvas->setViewMode(m_mode);
+    m_scroll->setWidget(m_canvas);
+    syncCanvasGeometry();
+    updateModeButtons();
+
+    connect(m_worker, &VncWorker::tunnelEstablished, this, [this, alive](int p) {
+        if (alive()) onTunnelEstablished(p);
+    });
+    connect(m_worker, &VncWorker::connectionDropped, this, [this, alive](const QString &r) {
+        if (alive()) onConnectionDropped(r);
+    });
+    connect(m_worker, &VncWorker::reconnecting, this, [this, alive](int a) {
+        if (alive()) onReconnecting(a);
+    });
+    connect(m_worker, &VncWorker::connected, this, [this, alive](int w, int h) {
+        if (alive()) onConnected(w, h);
+    });
+    connect(m_worker, &VncWorker::frameUpdated, this, [this, alive]() {
+        if (alive()) onFrameUpdated();
+    });
+    connect(m_worker, &VncWorker::cursorShape, this, [this, alive](const QImage &img, int hotX, int hotY) {
+        if (!alive()) return;
+        // Only drive the local Qt cursor in "local cursor" mode; in server/both
+        // modes the server paints its own cursor into the framebuffer and a
+        // stray shape PDU must not create a second local pointer.
+        if (m_canvas && m_session.vncCursorMode == 1)
+            m_canvas->setRemoteCursor(img, hotX, hotY);
+    });
+    connect(m_worker, &VncWorker::error, this, [this, alive](const QString &m) {
+        if (alive()) onError(m);
+    });
+    connect(m_worker, &VncWorker::finishedSession, this, [this, alive]() {
+        if (alive()) onFinished();
+    });
+    m_worker->start();
 }
 
 void VncWidget::buildHud()
@@ -904,8 +941,57 @@ void VncWidget::onTunnelEstablished(int localPort)
                           .arg(localPort).arg(m_session.host).arg(m_session.port));
 }
 
+void VncWidget::restoreLocalCursor()
+{
+    // A passive disconnect may leave Qt::BlankCursor (server-cursor mode) or a
+    // stale remote cursor shape on the canvas. Restore the local arrow both on
+    // the canvas and on surrounding widgets so the pointer stays visible over
+    // the desktop, tab bar and info bar until a new connection applies its mode.
+    if (m_canvas) m_canvas->setCursorDefault();
+    for (QWidget *w : {static_cast<QWidget *>(this),
+                       static_cast<QWidget *>(m_bar),
+                       static_cast<QWidget *>(m_scroll),
+                       window()}) {
+        if (w) w->unsetCursor();
+    }
+    while (QApplication::overrideCursor())
+        QApplication::restoreOverrideCursor();
+}
+
+void VncWidget::showDisconnectDialog(const QString &title, const QString &msg)
+{
+    restoreLocalCursor();
+    if (m_disconnectDialogShown) return;
+    m_disconnectDialogShown = true;
+    QMessageBox mb(this);
+    mb.setIcon(QMessageBox::Warning);
+    mb.setWindowTitle(title);
+    mb.setText(msg);
+    QPushButton *bReconnect = mb.addButton("重连(&R)", QMessageBox::AcceptRole);
+    QPushButton *bClose = mb.addButton("关闭(&C)", QMessageBox::RejectRole);
+    mb.setDefaultButton(bReconnect);
+    mb.exec();
+    m_disconnectDialogShown = false;
+    if (mb.clickedButton() == bReconnect) {
+        if (m_status) m_status->setText("正在重新连接 VNC ...");
+        emit statusChanged("正在重新连接");
+        startConnection();
+    } else {
+        emit requestClose();
+    }
+}
+
+void VncWidget::onConnectionDropped(const QString &reason)
+{
+    m_errorState = true;
+    showDisconnectDialog("远程桌面已断开",
+        QString("远程桌面连接已中断：%1\n\n请选择「重连」重新连接，或「关闭」关闭此标签。")
+            .arg(reason));
+}
+
 void VncWidget::onReconnecting(int attempt)
 {
+    restoreLocalCursor();
     m_errorState = true;
     if (m_status) m_status->setText(QString("连接中断，正在自动重连（%1/6）…").arg(attempt));
     emit statusChanged(QString("正在自动重连（%1/6）").arg(attempt));
@@ -948,20 +1034,13 @@ void VncWidget::onError(const QString &msg)
     m_errorState = true;
     m_status->setText("错误: " + msg);
     emit statusChanged(msg);
-    if (!m_errorDialogShown) {
-        m_errorDialogShown = true;
-        QMessageBox mb(this);
-        mb.setIcon(QMessageBox::Warning);
-        mb.setWindowTitle("连接失败");
-        mb.setText(msg);
-        QPushButton *bOk = mb.addButton("确定(&O)", QMessageBox::AcceptRole);
-        mb.setDefaultButton(bOk);
-        mb.exec();
-    }
+    showDisconnectDialog("远程桌面连接失败",
+        QString("%1\n\n请选择「重连」重试，或「关闭」关闭此标签。").arg(msg));
 }
 
 void VncWidget::onFinished()
 {
+    restoreLocalCursor();
     m_status->setText(m_status->text() + "  [会话已结束]");
     emit statusChanged("已断开");
 }

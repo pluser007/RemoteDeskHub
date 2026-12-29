@@ -31,6 +31,7 @@ public:
 
 signals:
     void tunnelEstablished(int localPort);
+    void connectionDropped(const QString &reason);
     void reconnecting(int attempt);
     void connected(int width, int height);
     void frameUpdated(int x, int y, int w, int h);
@@ -110,6 +111,7 @@ public:
 signals:
     void statusChanged(const QString &status);
     void immersiveChanged(bool immersive);
+    void requestClose();
 
 protected:
     void showEvent(QShowEvent *) override;
@@ -118,6 +120,7 @@ protected:
 
 private slots:
     void onTunnelEstablished(int localPort);
+    void onConnectionDropped(const QString &reason);
     void onReconnecting(int attempt);
     void onConnected(int w, int h);
     void onFrameUpdated();
@@ -135,6 +138,9 @@ private:
     void syncCanvasGeometry();
     void applyFullScreenUi(bool fs);
     void restoreCanvasFocus();
+    void restoreLocalCursor();
+    void showDisconnectDialog(const QString &title, const QString &msg);
+    void startConnection();
     void hideHud();
     void buildHud();
 
@@ -153,7 +159,8 @@ private:
     int m_tunnelPort = 0;
     bool m_started = false;
     bool m_errorState = false;
-    bool m_errorDialogShown = false;
+    bool m_disconnectDialogShown = false;
+    quint64 m_generation = 0;   // invalidates queued signals from a previous worker
     bool m_fullScreen = false;
     bool m_hudSuppressed = false;
 

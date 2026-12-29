@@ -4,6 +4,14 @@ All notable changes to RemoteDeskHub are documented in this file.
 
 > **Note**: The Chinese-language documentation is maintained on the [Gitee mirror](https://gitee.com/keyi-wong/remote-desk-hub).
 
+## 1.0.4
+
+- **Local pointer restore & "Reconnect / Close" prompt on passive disconnect**: when a VNC/RDP session ends passively (error / session end), any hidden or stale remote cursor on the canvas is cleared and the local arrow is restored immediately, so the pointer no longer disappears over the remote desktop, tab bar or info bar; a prompt lets the user choose "Reconnect" (rebuilds the connection, including the SSH tunnel) or "Close" (closes the tab), with no background auto-reconnect; late signals from stale connections are isolated by generation
+- **VNC keysym fixes**: control keys such as Backspace / Delete / Tab / Return / Escape prioritize keysym mapping over `text()`, fixing DEL and Backspace not reaching the remote host; adds keypad Delete, Menu, Super, CapsLock, NumLock etc.
+- **RDP remote desktop scaling now server-follows-client**: the "Remote Desktop Scale" option (100~300%) sends an absolute `DesktopScaleFactor` (paired with `DeviceScaleFactor=100`), applied directly by the server instead of compounding onto the server's system scale
+- **True maximize for custom title bar**: the `□` button and double-clicking the title bar truly maximize the window, locking it from being dragged while maximized
+- **"Help → About" version now reads the application version** instead of a hardcoded string
+
 ## 1.0.3
 
 - **VNC mouse pointer modes**: default changed to "Local Cursor" (cursor shape sent via CursorShapeUpdates and drawn locally by the client, without relying on server-side compositing); optional "Server Cursor" and "Show Both"; new/imported/upgraded legacy sessions are automatically migrated to Local Cursor once (manual choices afterwards are preserved); automatic reconnect on disconnect (up to 6 attempts, 4s interval)

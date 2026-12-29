@@ -27,6 +27,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
+    void changeEvent(QEvent *) override;
 
 private slots:
     void reloadSessions();

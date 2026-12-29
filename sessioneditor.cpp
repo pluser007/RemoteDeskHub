@@ -255,7 +255,10 @@ SessionEditor::SessionEditor(const Session &session, QWidget *parent, bool quick
 
     m_desktopScale = new QComboBox();
     const int scales[] = {100, 125, 150, 200, 250, 300};
-    for (int sc : scales) m_desktopScale->addItem(QString("%1%").arg(sc), sc);
+    for (int sc : scales) {
+        m_desktopScale->addItem(QString("%1%").arg(sc), sc);
+    }
+    m_desktopScale->setToolTip("设置远程 Windows 会话的显示缩放比例，服务端跟随客户端所选的缩放。");
     m_desktopScale->setCurrentIndex(qMax(0, m_desktopScale->findData(session.rdpDesktopScale)));
 
     m_rdpAdaptWindow = new QCheckBox("自适应窗口大小（桌面分辨率随窗口变化）");
@@ -269,7 +272,7 @@ SessionEditor::SessionEditor(const Session &session, QWidget *parent, bool quick
     rdpForm->addRow("域 (可选)", m_domain);
     rdpForm->addRow("常用分辨率", m_resPreset);
     rdpForm->addRow("自定义分辨率", sz);
-    rdpForm->addRow("Windows 桌面缩放", m_desktopScale);
+    rdpForm->addRow("远程桌面缩放", m_desktopScale);
     rdpForm->addRow("色深", m_depth);
     rdpForm->addRow(m_rdpAdaptWindow);
     rdpForm->addRow(m_rdpAutoFullScreen);

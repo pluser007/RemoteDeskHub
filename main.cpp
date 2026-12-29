@@ -44,7 +44,7 @@ int main(int argc, char *argv[])
     qInstallMessageHandler(rdhMessageHandler);
     a.setApplicationName("RemoteDeskHub");
     a.setOrganizationName("RemoteDeskHub");
-    a.setApplicationVersion("1.0.3");
+    a.setApplicationVersion("1.0.4");
     a.setWindowIcon(QIcon(":/appicon.png"));
 
     // Light theme consistent with UOS/DDE; Chinese UI

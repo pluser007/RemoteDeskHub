@@ -233,6 +233,10 @@ void SessionStore::init()
         q.exec("UPDATE sessions SET vnc_cursor_mode = 1 WHERE vnc_cursor_mode = 0;");
         q.exec("PRAGMA user_version = 3;");
     }
+    // v1.0.4: keep schema version in step; never rewrite saved desktop scales.
+    if (schemaVer < 4) {
+        q.exec("PRAGMA user_version = 4;");
+    }
     QStringList historyCols;
     if (q.exec("PRAGMA table_info(history);")) {
         while (q.next()) historyCols << q.value("name").toString();

@@ -1,4 +1,4 @@
-# RemoteDeskHub (v1.0.3)
+# RemoteDeskHub (v1.0.4)
 
 An integrated remote maintenance client for China's domestic ("Xinchuang") platforms, including **LoongArch64 / UOS Desktop 20**, **Hygon C86 / Kylin V10 SP1**, and **ARM64 / Kylin V10 SP1**. Inspired by 1Remote's workflow, it manages **SSH / VNC / RDP** sessions in a single application, with session grouping, 1Remote data import/export, full backup & restore, and encrypted credential storage.
 
@@ -14,8 +14,8 @@ An integrated remote maintenance client for China's domestic ("Xinchuang") platf
 - **Credential security**: AES-256-CBC encrypted credentials in SQLite (key derived from `/etc/machine-id` + user home directory + a fixed public salt, unique per machine); export and backup require PAM verification of the current system user's password
 - **Data migration**: import/export 1Remote-compatible JSON (deduplicated by "name + protocol + host + port", skip or overwrite); full backup/restore including groups, tags, credentials and all protocol options, with automatic snapshot before restore
 - **SSH**: libssh + libvterm embedded ANSI color terminal (UTF-8, arrow/function keys), SFTP file panel (list/upload/download/delete, sort by name/size/type)
-- **VNC**: libvncclient embedded canvas, keyboard/mouse forwarding, cursor shape sync (v1.0.3 defaults to "Local Cursor", with "Server Cursor" and "Show Both" options), UltraVNC-style encoding/compression/quality options; built-in **SSH tunnel encryption** (libssh local loopback port forwarding, auto-released on disconnect); automatic reconnect on interruption (up to 6 attempts, 4s interval)
-- **RDP**: FreeRDP 2.3 GDI embedded canvas, resolution presets, Windows desktop scaling, true fullscreen, dirty-rectangle incremental refresh, cursor shape sync
+- **VNC**: libvncclient embedded canvas, keyboard/mouse forwarding, cursor shape sync (v1.0.3 defaults to "Local Cursor", with "Server Cursor" and "Show Both" options), UltraVNC-style encoding/compression/quality options; built-in **SSH tunnel encryption** (libssh local loopback port forwarding, auto-released on disconnect); v1.0.4 restores the local pointer immediately on passive disconnect and shows a "Reconnect / Close" prompt (no background auto-reconnect), with fixed Backspace / Delete / Tab / Return / Escape keysym mapping
+- **RDP**: FreeRDP 2.3 GDI embedded canvas, resolution presets, remote desktop scaling (v1.0.4 server follows the client's absolute scale value, no compounding), true fullscreen, dirty-rectangle incremental refresh, cursor shape sync
 - **Display modes**: independent "1:1 native", "Fit to Window", "Fullscreen" buttons for both VNC and RDP; in true fullscreen, hover over the top 4% height / center 30% width region for 0.5s to reveal the display-mode panel
 
 ---
@@ -39,7 +39,7 @@ An integrated remote maintenance client for China's domestic ("Xinchuang") platf
 
 ### Option 1: deb package (recommended)
 
-Download the `.deb` for your architecture and accompanying files from this repository's **Releases (v1.0.3)**:
+Download the `.deb` for your architecture and accompanying files from this repository's **Releases (v1.0.4)**:
 
 | Architecture | Target platform |
 |---|---|
@@ -48,7 +48,7 @@ Download the `.deb` for your architecture and accompanying files from this repos
 | `arm64` | Phytium / Kunpeng / Rockchip etc. + Kylin V10 SP1 |
 
 ```bash
-sudo dpkg -i remotedeskhub_1.0.3-1_<arch>_<platform>.deb
+sudo dpkg -i remotedeskhub_1.0.4-1_<arch>_<platform>.deb
 # If dependencies are missing
 sudo apt install -f
 ```
@@ -101,7 +101,7 @@ python3 make_deb.py <arch> <path-to-binary> <out.deb>
 
 ## Protocol Notes
 
-**VNC mouse pointer modes (v1.0.3 defaults to "Local Cursor")**: the session option "Mouse Pointer" offers three modes — ① "Local Cursor (default, hides server-drawn cursor)": the server sends cursor shapes (XCursor / RichCursor), synced via `GotCursorShape` to the local canvas and mapped to native shapes, without relying on the server to composite the cursor into the framebuffer; ② "Server Cursor (hides local cursor)": x11vnc draws the real X11 cursor into the framebuffer and the local arrow is hidden; ③ "Show Both".
+**VNC mouse pointer modes (v1.0.3 defaults to "Local Cursor")**: the session option "Mouse Pointer" offers three modes — ① "Local Cursor (default, hides server-drawn cursor)": the server sends cursor shapes (XCursor / RichCursor), synced via `GotCursorShape` to the local canvas and mapped to native shapes, without relying on the server to composite the cursor into the framebuffer; ② "Server Cursor (hides local cursor)": x11vnc draws the real X11 cursor into the framebuffer and the local arrow is hidden; ③ "Show Both". **v1.0.4**: on passive disconnect (error / session end), the local pointer is restored immediately so it never disappears over the remote canvas, tab bar or info bar; a "Reconnect / Close" prompt lets the user decide (no background auto-reconnect), and late signals from stale connections are isolated by generation.
 
 **VNC server requirement**: GNOME Vino 3.22 has an upstream WONTFIX bug (Bug 727411) — it advertises cursor pseudo-encodings but never sends shapes. For full edge cursors, use x11vnc / TigerVNC / gnome-remote-desktop on the target machine; on UOS / Kylin you can install x11vnc with LightDM authentication for pre-login startup.
 

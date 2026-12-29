@@ -205,7 +205,8 @@ public:
         auto *btnMax = new QToolButton(this);
         btnMax->setObjectName("titleBtn");
         btnMax->setText("□");
-        btnMax->setToolTip("最大化 / 还原");
+        btnMax->setToolTip("最大化");
+        m_btnMax = btnMax;
         auto *btnTray = new QToolButton(this);
         btnTray->setObjectName("titleBtn");
         btnTray->setText("↓");
@@ -220,10 +221,7 @@ public:
         hl->addWidget(btnClose);
 
         connect(btnMin, &QToolButton::clicked, this, [this](){ window()->showMinimized(); });
-        connect(btnMax, &QToolButton::clicked, this, [this](){
-            if (window()->isMaximized()) window()->showNormal();
-            else window()->showMaximized();
-        });
+        connect(btnMax, &QToolButton::clicked, this, [this](){ toggleMaximize(); });
         connect(btnTray, &QToolButton::clicked, this, [this](){ window()->hide(); });
         connect(btnClose, &QToolButton::clicked, this, [this](){ window()->close(); });
 
@@ -234,6 +232,20 @@ public:
     }
 
     QMenuBar *menuBar() const { return m_menuBar; }
+    void syncMaxButton()
+    {
+        if (!m_btnMax) return;
+        const bool max = window() && window()->isMaximized();
+        m_btnMax->setText(max ? "❐" : "□");
+        m_btnMax->setToolTip(max ? "还原" : "最大化");
+    }
+    void toggleMaximize()
+    {
+        if (!window()) return;
+        if (window()->isMaximized()) window()->showNormal();
+        else window()->showMaximized();
+        syncMaxButton();
+    }
 
 protected:
     void resizeEvent(QResizeEvent *e) override
@@ -246,7 +258,9 @@ protected:
 
     void mousePressEvent(QMouseEvent *e) override
     {
-        if (e->button() == Qt::LeftButton) {
+        // A genuinely maximized frameless window must not be draggable:
+        // calling window()->move() on it makes the WM drop the maximized state.
+        if (e->button() == Qt::LeftButton && !(window() && window()->isMaximized())) {
             QWidget *c = childAt(e->pos());
             if (c && c != m_title && c != m_menuBar && !qobject_cast<QToolButton *>(c)) {
                 m_dragActive = true;
@@ -260,7 +274,8 @@ protected:
     }
     void mouseMoveEvent(QMouseEvent *e) override
     {
-        if (m_dragActive && (e->buttons() & Qt::LeftButton))
+        if (m_dragActive && (e->buttons() & Qt::LeftButton)
+            && !(window() && window()->isMaximized()))
             window()->move(e->globalPos() - m_dragOffset);
         QWidget::mouseMoveEvent(e);
     }
@@ -273,12 +288,12 @@ protected:
     {
         QWidget *c = childAt(e->pos());
         if (c == m_menuBar || qobject_cast<QToolButton *>(c)) return;
-        if (window()->isMaximized()) window()->showNormal();
-        else window()->showMaximized();
+        toggleMaximize();
     }
 
 private:
     QMenuBar *m_menuBar = nullptr;
+    QToolButton *m_btnMax = nullptr;
     QLabel *m_title = nullptr;
     bool m_dragActive = false;
     QPoint m_dragOffset;
@@ -518,11 +533,19 @@ void MainWindow::openSession(const Session &s)
     QWidget *w = createProtocolWidget(s);
     // All connection status lives in each desktop widget's own top status row
     // (same row as the 1:1 / fit / fullscreen buttons); no duplicate global bar.
-    if (qobject_cast<VncWidget *>(w))
-        connect(qobject_cast<VncWidget *>(w), &VncWidget::immersiveChanged,
-                this, &MainWindow::setImmersive);
-    else if (auto *rw = qobject_cast<RdpWidget *>(w))
+    if (auto *vw = qobject_cast<VncWidget *>(w)) {
+        connect(vw, &VncWidget::immersiveChanged, this, &MainWindow::setImmersive);
+        connect(vw, &VncWidget::requestClose, this, [this, w]() {
+            int idx = m_tabs->indexOf(w);
+            if (idx >= 0) onTabClose(idx);
+        });
+    } else if (auto *rw = qobject_cast<RdpWidget *>(w)) {
         connect(rw, &RdpWidget::immersiveChanged, this, &MainWindow::setImmersive);
+        connect(rw, &RdpWidget::requestClose, this, [this, w]() {
+            int idx = m_tabs->indexOf(w);
+            if (idx >= 0) onTabClose(idx);
+        });
+    }
     QColor c = s.protocol == Protocol::SSH ? QColor("#2d7ff9")
              : (s.protocol == Protocol::VNC ? QColor("#18a86b") : QColor("#e06c28"));
     int idx = m_tabs->addTab(w, makeIcon(protocolName(s.protocol).left(2), c), s.name);
@@ -1000,6 +1023,13 @@ void MainWindow::closeEvent(QCloseEvent *e)
     }
     if (m_tray) m_tray->hide();
     e->accept();
+}
+
+void MainWindow::changeEvent(QEvent *e)
+{
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::WindowStateChange && m_titleBar)
+        m_titleBar->syncMaxButton();
 }
 
 void MainWindow::keyPressEvent(QKeyEvent *e)

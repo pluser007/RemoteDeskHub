@@ -117,6 +117,7 @@ public:
 signals:
     void statusChanged(const QString &status);
     void immersiveChanged(bool immersive);
+    void requestClose();
 
 protected:
     void showEvent(QShowEvent *) override;
@@ -143,6 +144,8 @@ private:
     void syncCanvasGeometry();
     void applyFullScreenUi(bool fs);
     void restoreCanvasFocus();
+    void restoreLocalCursor();
+    void showDisconnectDialog(const QString &title, const QString &msg);
     void hideHud();
     void buildHud();
 
@@ -159,7 +162,8 @@ private:
     QSize m_lastFrameSize;
     bool m_started = false;
     bool m_errorState = false;
-    bool m_errorDialogShown = false;
+    bool m_disconnectDialogShown = false;
+    quint64 m_generation = 0;   // invalidates queued signals from a previous worker
     bool m_fullScreen = false;
     bool m_hudSuppressed = false;
 
