@@ -1,4 +1,4 @@
-# RemoteDeskHub (v1.0.4)
+# RemoteDeskHub (v1.0.5)
 
 An integrated remote maintenance client for China's domestic ("Xinchuang") platforms, including **LoongArch64 / UOS Desktop 20**, **Hygon C86 / Kylin V10 SP1**, and **ARM64 / Kylin V10 SP1**. Inspired by 1Remote's workflow, it manages **SSH / VNC / RDP** sessions in a single application, with session grouping, 1Remote data import/export, full backup & restore, and encrypted credential storage.
 
@@ -15,7 +15,7 @@ An integrated remote maintenance client for China's domestic ("Xinchuang") platf
 - **Data migration**: import/export 1Remote-compatible JSON (deduplicated by "name + protocol + host + port", skip or overwrite); full backup/restore including groups, tags, credentials and all protocol options, with automatic snapshot before restore
 - **SSH**: libssh + libvterm embedded ANSI color terminal (UTF-8, arrow/function keys), SFTP file panel (list/upload/download/delete, sort by name/size/type)
 - **VNC**: libvncclient embedded canvas, keyboard/mouse forwarding, cursor shape sync (v1.0.3 defaults to "Local Cursor", with "Server Cursor" and "Show Both" options), UltraVNC-style encoding/compression/quality options; built-in **SSH tunnel encryption** (libssh local loopback port forwarding, auto-released on disconnect); v1.0.4 restores the local pointer immediately on passive disconnect and shows a "Reconnect / Close" prompt (no background auto-reconnect), with fixed Backspace / Delete / Tab / Return / Escape keysym mapping
-- **RDP**: FreeRDP 2.3 GDI embedded canvas, resolution presets, remote desktop scaling (v1.0.4 server follows the client's absolute scale value, no compounding), true fullscreen, dirty-rectangle incremental refresh, cursor shape sync
+- **RDP**: FreeRDP 2.3 GDI embedded canvas, resolution presets, remote desktop scaling (server follows the client's absolute scale value, no compounding; resolution settings are greyed out when "Adapt to Window Size" is checked), true fullscreen, dirty-rectangle incremental refresh, cursor shape sync
 - **Display modes**: independent "1:1 native", "Fit to Window", "Fullscreen" buttons for both VNC and RDP; in true fullscreen, hover over the top 4% height / center 30% width region for 0.5s to reveal the display-mode panel
 
 ---
@@ -39,7 +39,7 @@ An integrated remote maintenance client for China's domestic ("Xinchuang") platf
 
 ### Option 1: deb package (recommended)
 
-Download the `.deb` for your architecture and accompanying files from this repository's **Releases (v1.0.4)**:
+Download the `.deb` for your architecture and accompanying files from this repository's **Releases (v1.0.5)**:
 
 | Architecture | Target platform |
 |---|---|
@@ -48,7 +48,7 @@ Download the `.deb` for your architecture and accompanying files from this repos
 | `arm64` | Phytium / Kunpeng / Rockchip etc. + Kylin V10 SP1 |
 
 ```bash
-sudo dpkg -i remotedeskhub_1.0.4-1_<arch>_<platform>.deb
+sudo dpkg -i remotedeskhub_1.0.5-1_<arch>_<platform>.deb
 # If dependencies are missing
 sudo apt install -f
 ```
@@ -91,7 +91,7 @@ python3 make_deb.py <arch> <path-to-binary> <out.deb>
 ## Sessions & Groups
 
 - **Quick connect**: no need to fill in name/group/tags; "Connect" does not save to the database, while "Save & Connect" stores the session under the current host IP as its name; both append to "History" (last 10 entries, including password snapshots, clearable with one click)
-- **Right-click on a connected tab**: Reconnect / Save Connection / Close Connection
+- **Right-click on a connected tab**: Reconnect / Save Connection / Close Connection; middle-clicking a connection tab or choosing "Close Connection" closes it directly (no confirmation and no passive-disconnect prompt; the exit confirmation dialog is preserved)
 - **Group management**: create, rename, delete groups (deleting moves sessions in the group to "Default" rather than deleting them; "Default" cannot be deleted)
 - **Import/export**: 1Remote JSON import/export, full backup/restore (automatically saves a snapshot of current data to `auto-backups/` before restore)
 

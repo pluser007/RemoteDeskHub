@@ -4,6 +4,13 @@ All notable changes to RemoteDeskHub are documented in this file.
 
 > **Note**: The Chinese-language documentation is maintained on the [Gitee mirror](https://gitee.com/keyi-wong/remote-desk-hub).
 
+## 1.0.5
+
+- **RDP remote desktop scaling now server-follows-client**: the "Remote Desktop Scale" option (100~300%) sends an absolute `DesktopScaleFactor` (paired with `DeviceScaleFactor=100`), applied directly by the server instead of compounding onto the server's system scale (Win10 at 150% + choosing 150% yields an effective 150%, not 225%)
+- **Resolution settings greyed out when "Adapt to Window Size" is checked**: checking it disables "Common Resolutions" and "Custom Resolution" (including their labels and the "x" separator); unchecking restores them; "Remote Desktop Scale" and "Color Depth" are unaffected
+- **Middle-click / "Close Connection" closes a connection tab directly**: middle-clicking a connection tab or choosing "Close Connection" from its context menu closes it without confirmation; closing increments the connection generation and silences queued disconnect/error signals, so no "Reconnect / Close" prompt appears even if the tab is closed while still connecting (the exit confirmation dialog is preserved)
+- Inherits all v1.0.4 features (below)
+
 ## 1.0.4
 
 - **Local pointer restore & "Reconnect / Close" prompt on passive disconnect**: when a VNC/RDP session ends passively (error / session end), any hidden or stale remote cursor on the canvas is cleared and the local arrow is restored immediately, so the pointer no longer disappears over the remote desktop, tab bar or info bar; a prompt lets the user choose "Reconnect" (rebuilds the connection, including the SSH tunnel) or "Close" (closes the tab), with no background auto-reconnect; late signals from stale connections are isolated by generation

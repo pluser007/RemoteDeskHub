@@ -37,6 +37,7 @@
 #include <QMenuBar>
 #include <QToolButton>
 #include <QMouseEvent>
+#include <QEvent>
 #include <QCursor>
 #include <QDialog>
 #include <QInputDialog>
@@ -410,6 +411,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_tabs->tabBar(), &QTabBar::customContextMenuRequested,
             this, &MainWindow::onTabContextMenu);
+    m_tabs->tabBar()->installEventFilter(this); // middle-click closes a connection tab
 
     // tray
     m_tray = new QSystemTrayIcon(QIcon(":/appicon.png"), this);
@@ -558,12 +560,32 @@ void MainWindow::openSession(const Session &s)
 void MainWindow::onTabClose(int index)
 {
     QWidget *w = m_tabs->widget(index);
+    // Silence any queued disconnect/error signals first so closing a tab
+    // (middle-click, right-click "关闭连接", or the × button) never pops a
+    // "重连/关闭" confirmation dialog on the way out.
+    if (auto *vw = qobject_cast<VncWidget *>(w)) vw->beginClose();
+    else if (auto *rw = qobject_cast<RdpWidget *>(w)) rw->beginClose();
     for (auto it = m_openTabs.begin(); it != m_openTabs.end(); ++it) {
         if (it.value() == w) { m_openTabs.erase(it); break; }
     }
     m_tabSessions.remove(w);
     m_tabs->removeTab(index);
     if (w) w->deleteLater();
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *ev)
+{
+    if (obj == m_tabs->tabBar() && ev->type() == QEvent::MouseButtonPress) {
+        QMouseEvent *me = static_cast<QMouseEvent *>(ev);
+        if (me->button() == Qt::MiddleButton) {
+            int idx = m_tabs->tabBar()->tabAt(me->pos());
+            if (idx >= 0 && idx < m_tabs->count()) {
+                onTabClose(idx);
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(obj, ev);
 }
 
 void MainWindow::onAddSession()

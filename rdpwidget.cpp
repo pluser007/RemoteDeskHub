@@ -990,10 +990,17 @@ void RdpWidget::restoreLocalCursor()
         QApplication::restoreOverrideCursor();
 }
 
+void RdpWidget::beginClose()
+{
+    m_closing = true;
+    ++m_generation; // invalidate any already-queued worker signals
+    if (m_worker) disconnect(m_worker, nullptr, this, nullptr);
+}
+
 void RdpWidget::showDisconnectDialog(const QString &title, const QString &msg)
 {
     restoreLocalCursor();
-    if (m_disconnectDialogShown) return;
+    if (m_closing || m_disconnectDialogShown) return;
     m_disconnectDialogShown = true;
     QMessageBox mb(this);
     mb.setIcon(QMessageBox::Warning);

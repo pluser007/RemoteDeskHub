@@ -3,7 +3,7 @@ QT       += core gui widgets network sql
 CONFIG   += c++11
 TARGET    = RemoteDeskHub
 TEMPLATE  = app
-VERSION   = 1.0.4
+VERSION   = 1.0.5
 
 DEFINES += QT_DEPRECATED_WARNINGS
 

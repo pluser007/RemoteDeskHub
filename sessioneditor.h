@@ -45,6 +45,9 @@ private:
     QComboBox *m_resPreset = nullptr;
     QSpinBox *m_width = nullptr;
     QSpinBox *m_height = nullptr;
+    QLabel *m_resPresetLabel = nullptr;
+    QLabel *m_customResLabel = nullptr;
+    QLabel *m_resXLabel = nullptr;
     QComboBox *m_depth = nullptr;
     QComboBox *m_desktopScale = nullptr;
     QCheckBox *m_rdpAdaptWindow = nullptr;

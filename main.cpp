@@ -44,7 +44,7 @@ int main(int argc, char *argv[])
     qInstallMessageHandler(rdhMessageHandler);
     a.setApplicationName("RemoteDeskHub");
     a.setOrganizationName("RemoteDeskHub");
-    a.setApplicationVersion("1.0.4");
+    a.setApplicationVersion("1.0.5");
     a.setWindowIcon(QIcon(":/appicon.png"));
 
     // Light theme consistent with UOS/DDE; Chinese UI
@@ -128,7 +128,10 @@ int main(int argc, char *argv[])
         "QCheckBox, QRadioButton { color: #1f242d; }"
         "QDialog { background: #f5f6f8; color: #1f242d; }"
         "QMessageBox { background: #ffffff; color: #1f242d; }"
-        "QWidget#launcher { border: 1px solid #c3ccd8; border-radius: 8px; color: #1f242d; }";
+        "QWidget#launcher { border: 1px solid #c3ccd8; border-radius: 8px; color: #1f242d; }"
+        "QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled"
+        " { background: #eef0f4; color: #9aa3b0; border-color: #dfe3ea; }"
+        "QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled { color: #9aa3b0; }";
     a.setStyleSheet(qss);
 
     MainWindow w;

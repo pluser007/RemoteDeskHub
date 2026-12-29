@@ -268,10 +268,13 @@ SessionEditor::SessionEditor(const Session &session, QWidget *parent, bool quick
 
     auto *sz = new QHBoxLayout();
     sz->setSpacing(6);
-    sz->addWidget(m_width); sz->addWidget(new QLabel("x")); sz->addWidget(m_height);
+    m_resXLabel = new QLabel("x");
+    sz->addWidget(m_width); sz->addWidget(m_resXLabel); sz->addWidget(m_height);
+    m_resPresetLabel = new QLabel("常用分辨率");
+    m_customResLabel = new QLabel("自定义分辨率");
     rdpForm->addRow("域 (可选)", m_domain);
-    rdpForm->addRow("常用分辨率", m_resPreset);
-    rdpForm->addRow("自定义分辨率", sz);
+    rdpForm->addRow(m_resPresetLabel, m_resPreset);
+    rdpForm->addRow(m_customResLabel, sz);
     rdpForm->addRow("远程桌面缩放", m_desktopScale);
     rdpForm->addRow("色深", m_depth);
     rdpForm->addRow(m_rdpAdaptWindow);
@@ -372,6 +375,9 @@ void SessionEditor::onAdaptWindowChanged(bool on)
     m_resPreset->setDisabled(on);
     m_width->setDisabled(on);
     m_height->setDisabled(on);
+    if (m_resPresetLabel) m_resPresetLabel->setDisabled(on);
+    if (m_customResLabel) m_customResLabel->setDisabled(on);
+    if (m_resXLabel) m_resXLabel->setDisabled(on);
 }
 
 void SessionEditor::onVncTunnelChanged(bool on)

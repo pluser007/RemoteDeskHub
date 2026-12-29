@@ -28,6 +28,7 @@ protected:
     void closeEvent(QCloseEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
     void changeEvent(QEvent *) override;
+    bool eventFilter(QObject *obj, QEvent *ev) override;
 
 private slots:
     void reloadSessions();

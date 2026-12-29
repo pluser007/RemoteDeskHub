@@ -113,6 +113,7 @@ class RdpWidget : public QWidget
 public:
     explicit RdpWidget(const Session &s, QWidget *parent = nullptr);
     ~RdpWidget() override;
+    void beginClose(); // silence pending worker signals before tab removal
 
 signals:
     void statusChanged(const QString &status);
@@ -164,6 +165,7 @@ private:
     bool m_errorState = false;
     bool m_disconnectDialogShown = false;
     quint64 m_generation = 0;   // invalidates queued signals from a previous worker
+    bool m_closing = false;     // suppress dialogs while the tab is being closed
     bool m_fullScreen = false;
     bool m_hudSuppressed = false;
 
